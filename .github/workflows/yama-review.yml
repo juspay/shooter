@@ -67,7 +67,7 @@ jobs:
 
       - name: Checkout
         if: steps.gate.outputs.run == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           # Yama authenticates with its own PAT; don't leave the ephemeral Actions
@@ -93,9 +93,8 @@ jobs:
         continue-on-error: true
         # External consumer → published action. Pinned to v2.6.0 to match
         # juspay/neurolink's working setup — v2.7.1 stopped producing review runs
-        # on this repo. For strict supply-chain immutability pin the full commit
-        # SHA behind this ref.
-        uses: juspay/yama@v2.6.0
+        # on this repo. Pinned to the full commit SHA behind that tag.
+        uses: juspay/yama@fb05b9f62837ea0cba729c1c48dbe7f547f65d0c # v2.6.0
         with:
           github-token: ${{ secrets.YAMA_GITHUB_TOKEN }}
           ai-provider: litellm
