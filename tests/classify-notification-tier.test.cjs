@@ -25,6 +25,7 @@ runTest('permission → decision', () =>
   assert(classifyNotificationTier('permission') === 'decision')
 );
 runTest('question → decision', () => assert(classifyNotificationTier('question') === 'decision'));
+runTest('digest → decision', () => assert(classifyNotificationTier('digest') === 'decision'));
 runTest('idle_input → status', () => assert(classifyNotificationTier('idle_input') === 'status'));
 runTest('intervention → status', () =>
   assert(classifyNotificationTier('intervention') === 'status')
