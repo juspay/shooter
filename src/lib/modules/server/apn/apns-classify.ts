@@ -103,12 +103,13 @@ export function summarizeApnsFanOut(
   return { results, staleTokens, totalFailed, totalSent };
 }
 
-const DECISION_CATEGORIES: ReadonlySet<string> = new Set(['permission', 'question']);
+const DECISION_CATEGORIES: ReadonlySet<string> = new Set(['digest', 'permission', 'question']);
 const STATUS_CATEGORIES: ReadonlySet<string> = new Set(['idle_input', 'intervention']);
 
 /**
  * Single source of truth for how a notification category is delivered:
- *  - decision → push immediately (permission / question — the user must act)
+ *  - decision → push immediately (permission / question — the user must act;
+ *               digest — a daily summary the sender asked to have delivered)
  *  - status   → coalesce per-project (idle_input / intervention)
  *  - drop     → never push (redundant or informational; in-app feed only)
  *
