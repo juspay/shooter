@@ -75,7 +75,7 @@ jobs:
           persist-credentials: false
 
       # The Yama action pins pnpm via pnpm/action-setup, but this repo declares a
-      # different pnpm in package.json "packageManager", and pnpm/action-setup@v4
+      # different pnpm in package.json "packageManager", and pnpm/action-setup
       # aborts when both are present and differ. Temporarily drop the field so the
       # action uses its own pinned pnpm; it builds in its own directory and reviews
       # the PR via the GitHub API (not the local tree), so this is invisible to the
@@ -91,10 +91,11 @@ jobs:
         # Don't auto-fail the job on the action's exit code — the next step maps
         # the verdict to the check result explicitly.
         continue-on-error: true
-        # External consumer → published action. Pinned to v2.6.0 to match
-        # juspay/neurolink's working setup — v2.7.1 stopped producing review runs
-        # on this repo. Pinned to the full commit SHA behind that tag.
-        uses: juspay/yama@fb05b9f62837ea0cba729c1c48dbe7f547f65d0c # v2.6.0
+        # External consumer → published action, pinned to the full commit SHA
+        # behind the tag. v2.x used pnpm/action-setup and actions/setup-node by
+        # tag, which this repo's SHA-pinning rule rejects at job setup; v3.0.4
+        # pins them, and is what juspay/svelte-ui-components runs.
+        uses: juspay/yama@d03720e7d5479cf23a441b360c8d2e662f3b9ca6 # v3.0.4
         with:
           github-token: ${{ secrets.YAMA_GITHUB_TOKEN }}
           ai-provider: litellm

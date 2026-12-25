@@ -40,16 +40,29 @@ ai:
     enabled: true
     timeout: "5m"
     cacheResults: true
+    # v3 no longer defaults this to 0.1.
+    temperature: 0.1
 
-# GitHub MCP only. Jira/Bitbucket off so no extra credentials are needed. Yama's
-# built-in denylist already blocks repo-mutating GitHub tools; this is a
-# read + review-comment workflow.
+# GitHub MCP only. Yama v3 reads full definitions under mcpServers.servers and
+# refuses the older shape at startup. The action forwards its github-token input
+# as YAMA_GITHUB_TOKEN for this substitution. This stays a read + review-comment
+# workflow: repo-mutating tools are block-listed.
 mcpServers:
-  github:
-    enabled: true
-    # transport defaults to "http" (hosted GitHub MCP at api.githubcopilot.com).
-  jira:
-    enabled: false
+  servers:
+    github:
+      enabled: true
+      transport: http
+      url: https://api.githubcopilot.com/mcp/
+      headers:
+        Authorization: "Bearer ${YAMA_GITHUB_TOKEN}"
+      roles: [review, explore]
+      modes: [pr]
+      blockedTools:
+        - push_files
+        - create_or_update_file
+        - create_branch
+        - delete_file
+        - merge_pull_request
 
 review:
   enabled: true
