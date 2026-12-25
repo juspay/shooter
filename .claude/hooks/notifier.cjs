@@ -18,6 +18,7 @@ const https = require('https');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 // ============================================
 // SECTION 1: Configuration & Runtime Detection
@@ -25,7 +26,7 @@ const path = require('path');
 
 // Detect runtime environment
 // Codex mode: invoked as `node notifier.cjs codex <HookEventName>`
-const IS_CODEX = require.main === module && process.argv[2] === 'codex';
+const IS_CODEX = require.main === module && ['codex', 'codex-notify'].includes(process.argv[2]);
 const IS_OPENCODE =
   !IS_CODEX &&
   (typeof process.env.OPENCODE_VERSION !== 'undefined' ||
@@ -486,6 +487,19 @@ function adaptCodexEvent(stdinData) {
     case 'PreToolUse':
       data.tool = stdinData?.tool_name || 'Unknown';
       data.toolInput = stdinData?.tool_input || {};
+      if (/(?:^|\.|__)request_user_input(?:_async)?$/.test(data.tool)) {
+        data.questions = (
+          Array.isArray(data.toolInput.questions) ? data.toolInput.questions : []
+        ).map((question) => ({
+          header: question.header || '',
+          question: question.question || question.title || '',
+          options: (Array.isArray(question.options) ? question.options : []).map((option) =>
+            typeof option === 'string' ? { label: option } : option
+          ),
+        }));
+        data.message = 'Codex is asking for your input. Answer in Codex.';
+        return createCommonEvent('codex', 'question', data);
+      }
       data.command = data.toolInput.command || data.toolInput.cmd || '';
       data.filePath = data.toolInput.file_path || '';
       return createCommonEvent('codex', 'tool.before', data);
@@ -504,6 +518,12 @@ function adaptCodexEvent(stdinData) {
       data.command = data.toolInput.command || data.toolInput.cmd || '';
       data.filePath = data.toolInput.file_path || '';
       data.description = data.toolInput.description || '';
+      // Approval for a message to another Codex session is inter-session traffic, not
+      // a person needing to act on this device; the approval itself stays in Codex.
+      // Bare names only: an MCP server's send_message (mcp__slack__...) needs a person.
+      if (/^(?:send_message_to_thread|send_message|followup_task)$/.test(data.tool)) {
+        return createCommonEvent('codex', 'inter_session_permission', data);
+      }
       return createCommonEvent('codex', 'permission', data);
 
     case 'Stop':
@@ -526,6 +546,82 @@ function adaptCodexEvent(stdinData) {
       data.rawHookEventName = hookEventName;
       return createCommonEvent('codex', 'unknown', data);
   }
+}
+
+const CODEX_DELEGATION_MARKER = /^\s*(?:<codex_delegation>|controlled by another agent)/i;
+// Context Codex adds as user messages ahead of the task.
+const CODEX_INJECTED_PREFIX =
+  /^\s*(?:# AGENTS\.md instructions|<environment_context>|<user_instructions>|<permissions)/;
+const CODEX_THREAD_ID_PATTERN = /^[0-9a-f-]{36}$/i;
+
+/**
+ * True when another Codex session drove this thread, so its turn-complete is not
+ * a person waiting. Only the first task message decides, and only by how it
+ * starts: the same words quoted or pasted anywhere else must not mute a thread.
+ */
+function isCodexDelegatedThread(threadId) {
+  if (!CODEX_THREAD_ID_PATTERN.test(threadId || '')) return false;
+  const stateDb = path.join(require('os').homedir(), '.codex', 'state_5.sqlite');
+  let rolloutPath = '';
+  try {
+    rolloutPath = execFileSync(
+      'sqlite3',
+      ['-readonly', stateDb, `select rollout_path from threads where id='${threadId}'`],
+      { encoding: 'utf8', timeout: 3000 }
+    ).trim();
+  } catch {
+    return false;
+  }
+  if (!rolloutPath) return false;
+  let rollout;
+  try {
+    rollout = fs.readFileSync(rolloutPath, 'utf8');
+  } catch {
+    return false;
+  }
+  for (const line of rollout.split('\n')) {
+    let payload;
+    try {
+      payload = JSON.parse(line).payload || {};
+    } catch {
+      continue;
+    }
+    if (payload.type !== 'message' || payload.role !== 'user') continue;
+    const task = (payload.content || [])
+      .map((c) => c?.text || '')
+      .find((text) => text && !CODEX_INJECTED_PREFIX.test(text));
+    if (task) return CODEX_DELEGATION_MARKER.test(task);
+  }
+  return false;
+}
+
+/** Codex's config.toml `notify` uses one JSON argument with hyphenated keys. */
+function adaptCodexNotification(notification) {
+  if (!notification || notification.type !== 'agent-turn-complete') return null;
+  const cwd = typeof notification.cwd === 'string' ? notification.cwd : process.cwd();
+  let message = notification['last-assistant-message'] || '';
+  try {
+    // Codex can put its structured notification summary inside the message string.
+    // JSON is transport data; the phone's alert body needs the readable fields.
+    const structured = JSON.parse(message);
+    if (typeof structured?.summary === 'string') {
+      const nextAction =
+        typeof structured.next_action === 'string' ? structured.next_action.trim() : '';
+      message = [structured.summary.trim(), nextAction ? `Next: ${nextAction}` : '']
+        .filter(Boolean)
+        .join('\n\n');
+    }
+  } catch {
+    // Ordinary assistant prose passes through unchanged.
+  }
+  const event = createCommonEvent('codex', 'idle_input', {
+    sessionId: notification['thread-id'] || '',
+    turnId: notification['turn-id'] || '',
+    cwd,
+    message: message || 'Codex has finished and is waiting for input.',
+  });
+  event.projectName = path.basename(cwd) || 'unknown';
+  return event;
 }
 
 // ============================================
@@ -1064,7 +1160,10 @@ async function handlePermission(event) {
   }
 
   // For OpenCode or non-blocking: fire-and-forget as before
-  sendNotification(title, body, 'permission', event.source, subtitle);
+  sendNotification(title, body, 'permission', event.source, subtitle, {
+    sessionId: d.sessionId,
+    toolName: d.tool,
+  });
 }
 
 // Pure helpers above are also re-exported alongside OpenCodePlugin at
@@ -1149,7 +1248,8 @@ function handleIdleInput(event) {
   // handoffs, "expected" idles). Only a genuine "your move" idle should push;
   // the internal ones are the bulk of the notification noise.
   const idleText = `${d.message || ''}\n${ctx.lastAssistantText || ''}`;
-  if (isInternalChoreographyIdle(idleText)) {
+  // The markers describe Claude agent teams; in Codex prose they are ordinary words.
+  if (event.source !== 'codex' && isInternalChoreographyIdle(idleText)) {
     debugLog(`Smart-idle: dropped internal choreography idle for ${event.projectName}`);
     return;
   }
@@ -1180,7 +1280,9 @@ function handleIdleInput(event) {
   let body = lines.join('\n');
   if (body.length > 600) body = body.substring(0, 600) + '…';
 
-  sendNotification(title, body, 'idle_input', event.source, subtitle);
+  sendNotification(title, body, 'idle_input', event.source, subtitle, {
+    sessionId: d.sessionId,
+  });
 }
 
 /**
@@ -2204,6 +2306,31 @@ async function codexMain() {
     process.exit(1);
   }
 
+  if (process.argv[2] === 'codex-notify') {
+    let notification;
+    try {
+      notification = JSON.parse(process.argv[3] || '{}');
+    } catch {
+      console.error('Invalid Codex notification JSON');
+      process.exitCode = 1;
+      return;
+    }
+    const event = adaptCodexNotification(notification);
+    if (!event) return;
+    if (isCodexDelegatedThread(event.data.sessionId)) {
+      debugLog(`Dropped idle for delegated Codex thread ${event.data.sessionId}`);
+      return;
+    }
+    // The app-server's own cwd may differ from the notified thread's project.
+    try {
+      process.chdir(event.data.cwd);
+    } catch {
+      // A deleted project should still get its final notification.
+    }
+    await processEvent(event);
+    return;
+  }
+
   const hookEventName = process.argv[3] || 'Unknown';
 
   debugLog(`Shooter Notifier Codex CLI invoked: ${hookEventName}`);
@@ -2248,6 +2375,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports.extractElicitationChoices = extractElicitationChoices;
   // Codex adapter (tests + wiring).
   module.exports.adaptCodexEvent = adaptCodexEvent;
+  module.exports.adaptCodexNotification = adaptCodexNotification;
   // Smart-idle gate (tests/idle-gate.test.cjs).
   module.exports.isInternalChoreographyIdle = isInternalChoreographyIdle;
   // AskUserQuestion permission dedup (tests/permission-dedup.test.cjs).
@@ -2278,5 +2406,8 @@ if (IS_CODEX) {
     process.exit(0);
   });
 
-  codexMain();
+  codexMain().catch((error) => {
+    console.error(`Codex notification hook failed: ${error.message}`);
+    process.exitCode = 1;
+  });
 }

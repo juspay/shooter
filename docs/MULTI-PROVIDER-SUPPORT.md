@@ -69,6 +69,9 @@ reader — no edits to the API routes. (Detection and live watching stay provide
 - **Notifications:** Codex has a `~/.codex/hooks.json` system (SessionStart/UserPromptSubmit/
   PreToolUse/PostToolUse/PermissionRequest/Stop). `notifier.cjs` has a Codex adapter; copy
   `.claude/hooks/codex-hooks.example.json` to `~/.codex/hooks.json`.
+- **Turn-complete pushes:** add the `notify` line from `.claude/hooks/codex-notify.example.toml`
+  to `~/.codex/config.toml`. `notify` is an argv array, not a shell command, so it sets the server
+  location through `/usr/bin/env`. The API key is read from `~/.shooter/.env`.
 
 ## Gemini (best-effort)
 

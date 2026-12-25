@@ -1,0 +1,13 @@
+# Add to ~/.codex/config.toml, above the first [table] header.
+# Replace /ABSOLUTE/PATH/TO/PROJECT with the real absolute path to this repository.
+# Codex runs `notify` as an argv array without a shell, so /usr/bin/env sets the variables.
+# For a remote server use "SHOOTER_API_URL=https://<your-tunnel>.trycloudflare.com"
+# in place of the two SHOOTER_ entries. The API key is read from ~/.shooter/.env.
+notify = [
+  "/usr/bin/env",
+  "SHOOTER_USE_LOCAL=true",
+  "SHOOTER_LOCAL_PORT=54007",
+  "node",
+  "/ABSOLUTE/PATH/TO/PROJECT/.claude/hooks/notifier.cjs",
+  "codex-notify",
+]
