@@ -40,7 +40,11 @@
   let pollTimer: null | ReturnType<typeof setInterval> = null;
 
   // Derived: split into running and exited for ordering
-  const runningTerminals = $derived(terminals.filter((t) => t.status === 'running'));
+  const runningTerminals = $derived(
+    terminals
+      .filter((t) => t.status === 'running')
+      .sort((a, b) => Number(Boolean(b.waiting)) - Number(Boolean(a.waiting)))
+  );
   const exitedTerminals = $derived(terminals.filter((t) => t.status === 'exited'));
 
   onMount(() => {
@@ -297,6 +301,9 @@
                 </span>
                 <span class="terminal-command">{getCommandName(terminal.command)}</span>
                 <Pill text={badge.label} classes={badge.class} />
+                {#if terminal.waiting}
+                  <Pill text="NEEDS YOU" classes="pill-badge-waiting" />
+                {/if}
               </div>
               <RelativeTime date={terminal.createdAt} format="narrow" classes="terminal-time" />
             </div>

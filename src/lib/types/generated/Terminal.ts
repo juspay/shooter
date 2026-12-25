@@ -1,4 +1,6 @@
 import {
+  type ClientWaitingKind,
+  decodeClientWaitingKind,
   type SessionSource,
   decodeSessionSource,
   type PermissionDecision,
@@ -171,6 +173,58 @@ export function decodeManagedTerminalInfo(rawInput: unknown): ManagedTerminalInf
       socketPath: decodedSocketPath,
       isActive: decodedIsActive,
       currentCwd: decodedCurrentCwd,
+    };
+  }
+  return null;
+}
+
+/**
+ * @type { TerminalAttention }
+ * @description A terminal whose agent is waiting on the user
+ */
+export type TerminalAttention = {
+  /**
+   * @description What the agent is waiting for
+   * @type { ClientWaitingKind }
+   * @memberof TerminalAttention
+   */
+  kind: ClientWaitingKind;
+  /**
+   * @description Pending request id, so a decision sent from the phone clears the state
+   * @type { string }
+   * @memberof TerminalAttention
+   */
+  requestId: string | null;
+  /**
+   * @description Blocked tool, so another tool finishing does not clear the state
+   * @type { string }
+   * @memberof TerminalAttention
+   */
+  toolName: string | null;
+  /**
+   * @description Epoch milliseconds after which the state is stale
+   * @type { number }
+   * @memberof TerminalAttention
+   */
+  expiresAt: number;
+};
+
+export function decodeTerminalAttention(rawInput: unknown): TerminalAttention | null {
+  if (isJSON(rawInput)) {
+    const decodedKind = decodeClientWaitingKind(rawInput['kind']);
+    const decodedRequestId = decodeString(rawInput['requestId']);
+    const decodedToolName = decodeString(rawInput['toolName']);
+    const decodedExpiresAt = decodeNumber(rawInput['expiresAt']);
+
+    if (decodedKind === null || decodedExpiresAt === null) {
+      return null;
+    }
+
+    return {
+      kind: decodedKind,
+      requestId: decodedRequestId,
+      toolName: decodedToolName,
+      expiresAt: decodedExpiresAt,
     };
   }
   return null;

@@ -13,6 +13,8 @@ import type { WebSocket } from 'ws';
 
 import { randomBytes } from 'crypto';
 
+import { noteViewerInput } from '../terminal/attention-store';
+
 // ── Constants ────────────────────────────────────────────────────────
 
 /** Signal name → numeric code for process.kill(). */
@@ -93,6 +95,7 @@ export function handleTerminalConnection(
       switch (msg.type) {
         case 'input':
           terminal.pty.write(msg.data);
+          noteViewerInput(terminal.id, msg.data);
           break;
 
         case 'resize': {
@@ -117,6 +120,7 @@ export function handleTerminalConnection(
         case 'signal': {
           if (msg.signal === 'SIGINT') {
             terminal.pty.write('\x03');
+            noteViewerInput(terminal.id, '\x03');
           } else if (msg.signal === 'SIGTSTP') {
             terminal.pty.write('\x1a');
           } else if (msg.signal === 'SIGTERM') {

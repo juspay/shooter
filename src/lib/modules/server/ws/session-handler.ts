@@ -24,6 +24,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { findCodexRolloutById } from '../sessions/codex-reader';
+import { noteViewerInput } from '../terminal/attention-store';
 import { ptySubmitSequence } from '../terminal/pty-input';
 
 // ── Module-level references ──────────────────────────────────────────
@@ -536,6 +537,7 @@ function wireClientMessages(ws: WebSocket, state: ConnectionState, scope?: Ticke
             return;
           }
           currentTerminal.pty.write('\x03');
+          noteViewerInput(state.terminalId, '\x03');
           break;
         }
 
@@ -562,6 +564,7 @@ function wireClientMessages(ws: WebSocket, state: ConnectionState, scope?: Ticke
           // write is absorbed as paste content. Bracketed paste closes the
           // paste explicitly so the following CR is a real Enter.
           currentTerminal.pty.write(ptySubmitSequence(msg.text));
+          noteViewerInput(state.terminalId, ptySubmitSequence(msg.text));
           break;
         }
 

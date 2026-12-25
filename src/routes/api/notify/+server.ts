@@ -26,6 +26,7 @@ import {
 import { validateAuth } from '$lib/modules/server/auth';
 import { isFCMConfigured, sendFCMNotificationMulti } from '$lib/modules/server/fcm/fcm-service.js';
 import { deviceTokenStore } from '$lib/modules/server/push/device-token-store';
+import { noteHookData } from '$lib/modules/server/terminal/attention-store';
 import { toErrorMessage } from '$lib/modules/server/utils/error';
 import {
   isWebPushConfigured,
@@ -656,6 +657,9 @@ export const POST: RequestHandler = async ({ request }) => {
     if (requestDeviceToken !== undefined && typeof requestDeviceToken !== 'string') {
       return json({ error: 'deviceToken must be a string' }, { status: 400 });
     }
+
+    // Before filtering: a deduplicated or filtered post still reports the agent's state.
+    noteHookData((body.data ?? {}) as Record<string, unknown>);
 
     // Smart notification filtering
     const requestId = Math.random().toString(36).substring(2, 15);

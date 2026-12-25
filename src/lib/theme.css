@@ -464,6 +464,17 @@
   letter-spacing: 0.05em;
 }
 
+.pill-badge-waiting {
+  --pill-background: var(--ds-amber-100);
+  --pill-color: var(--ds-amber-900);
+  --pill-font-size: 9px;
+  --pill-padding: 2px 6px;
+  --pill-hover-background: var(--ds-amber-100);
+  --pill-cursor: inherit;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+}
+
 .pill-badge-shell {
   --pill-background: var(--ds-gray-300);
   --pill-color: var(--text-secondary);

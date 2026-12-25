@@ -36,6 +36,30 @@ export function _decodeClientTerminalStatus(rawInput: unknown): ClientTerminalSt
 }
 
 /**
+ * @type { ClientWaitingKind }
+ * @description What an agent in a terminal is waiting on the user for
+ */
+export type ClientWaitingKind = 'permission' | 'question';
+
+export function decodeClientWaitingKind(rawInput: unknown): ClientWaitingKind | null {
+  switch (rawInput) {
+    case 'permission':
+    case 'question':
+      return rawInput;
+  }
+  return null;
+}
+
+export function _decodeClientWaitingKind(rawInput: unknown): ClientWaitingKind | undefined {
+  switch (rawInput) {
+    case 'permission':
+    case 'question':
+      return rawInput;
+  }
+  return;
+}
+
+/**
  * @type { SessionMessage }
  * @description A conversation message entry
  */
@@ -171,6 +195,12 @@ export type TerminalListItem = {
    * @memberof TerminalListItem
    */
   lastOutput: string | null;
+  /**
+   * @description Set while the agent is waiting on the user, otherwise null
+   * @type { ClientWaitingKind }
+   * @memberof TerminalListItem
+   */
+  waiting: ClientWaitingKind | null;
 };
 
 export function decodeTerminalListItem(rawInput: unknown): TerminalListItem | null {
@@ -187,6 +217,7 @@ export function decodeTerminalListItem(rawInput: unknown): TerminalListItem | nu
     const decodedExitCode = decodeNumber(rawInput['exitCode']);
     const decodedIsActive = decodeBoolean(rawInput['isActive']);
     const decodedLastOutput = decodeString(rawInput['lastOutput']);
+    const decodedWaiting = decodeClientWaitingKind(rawInput['waiting']);
 
     if (
       decodedId === null ||
@@ -213,6 +244,7 @@ export function decodeTerminalListItem(rawInput: unknown): TerminalListItem | nu
       exitCode: decodedExitCode,
       isActive: decodedIsActive,
       lastOutput: decodedLastOutput,
+      waiting: decodedWaiting,
     };
   }
   return null;
