@@ -77,6 +77,28 @@ Terminal:
         nullable: true
         description: Current working directory detected via OSC 7, or null if not yet detected
 
+  TerminalAttention:
+    type: object
+    description: A terminal whose agent is waiting on the user
+    required:
+      - kind
+      - expiresAt
+    properties:
+      kind:
+        $ref: './specs/types/client.yaml#/Client/ClientWaitingKind'
+        description: What the agent is waiting for
+      requestId:
+        type: string
+        nullable: true
+        description: Pending request id, so a decision sent from the phone clears the state
+      toolName:
+        type: string
+        nullable: true
+        description: Blocked tool, so another tool finishing does not clear the state
+      expiresAt:
+        type: number
+        description: Epoch milliseconds after which the state is stale
+
   CreateTerminalRequest:
     type: object
     description: Request body for creating a new managed terminal session

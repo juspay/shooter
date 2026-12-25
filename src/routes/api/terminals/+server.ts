@@ -1,5 +1,6 @@
 import { validateAuth } from '$lib/modules/server/auth';
 import { PROVIDER_COMMANDS } from '$lib/modules/server/sessions/registry';
+import { getWaiting } from '$lib/modules/server/terminal/attention-store';
 import { ptyManager } from '$lib/modules/server/terminal/pty-manager';
 import { toErrorMessage } from '$lib/modules/server/utils/error';
 import { json } from '@sveltejs/kit';
@@ -48,6 +49,7 @@ export const GET: RequestHandler = ({ request }) => {
       lastOutput: lastScrollbackLine(t.scrollback),
       pid: t.pid,
       status: t.status,
+      waiting: t.status === 'running' ? getWaiting(t.id) : null,
     }));
 
     return json({

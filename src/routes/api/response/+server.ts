@@ -5,6 +5,7 @@ import {
   setDecision,
 } from '$lib/modules/server/apn/pending-requests';
 import { validateAuth } from '$lib/modules/server/auth';
+import { clearWaitingForRequest } from '$lib/modules/server/terminal/attention-store';
 import { toErrorMessage } from '$lib/modules/server/utils/error';
 import { type DecisionKind, isDecisionKind } from '$lib/types';
 import { json } from '@sveltejs/kit';
@@ -118,6 +119,12 @@ export const GET: RequestHandler = ({ request, url }) => {
 
   if (result.status === 'not_found') {
     return json({ error: 'Request not found or expired' }, { status: 404 });
+  }
+  // Only a live hook polls here, so the decision has reached the agent. A tap
+  // nobody polls for (an 'info' request, or one after the hook gave up) leaves
+  // the agent blocked.
+  if (result.status === 'decided') {
+    clearWaitingForRequest(requestId);
   }
 
   return json({

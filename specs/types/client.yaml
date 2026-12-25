@@ -13,6 +13,13 @@ Client:
       - exited
     description: Whether a client-side terminal view is running or has exited
 
+  ClientWaitingKind:
+    type: string
+    enum:
+      - permission
+      - question
+    description: What an agent in a terminal is waiting on the user for
+
   SessionMessage:
     type: object
     description: A conversation message entry
@@ -93,6 +100,10 @@ Client:
         type: string
         nullable: true
         description: Most recent output line for preview display, or null if none
+      waiting:
+        $ref: './specs/types/client.yaml#/Client/ClientWaitingKind'
+        nullable: true
+        description: Set while the agent is waiting on the user, otherwise null
 
   # ─── Terminal Detail View ────────────────────────────────────────
 

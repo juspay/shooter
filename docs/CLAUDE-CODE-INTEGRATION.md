@@ -26,7 +26,7 @@ Claude Code Lifecycle Events → notifier.cjs (Node.js) → Local Server (adapte
    - Single Node.js script handling all hook events
    - Parses Claude Code event data
    - Formats contextual notifications
-   - Checks `/api/ws-status` to see if a WebSocket client is connected; skips push if so (push/WebSocket dedup)
+   - Always pushes permission requests. Only the informational `permission_prompt` heads-up is skipped while a viewer is connected (`/api/ws-status`)
    - Sends HTTP POST requests to SHOOTER API
    - Supports bidirectional permission flow with async polling
 
@@ -144,7 +144,7 @@ All hooks are handled by the unified `notifier.cjs` script, which inspects the e
 
 ## Push / WebSocket Deduplication
 
-When a WebSocket client (e.g., the mobile terminal UI) is actively connected, `notifier.cjs` checks the `/api/ws-status` endpoint before sending a push notification. If a WebSocket session is live, the push is skipped to avoid duplicate alerts — the user is already seeing events in real time via the WebSocket stream.
+Permission requests are always pushed, because no client can show or answer them. While a viewer is connected (`/api/ws-status`), `notifier.cjs` skips only the informational `permission_prompt` heads-up, which would duplicate the request.
 
 ## Notification Payload Structure
 
@@ -215,7 +215,7 @@ node .claude/hooks/notifier.cjs
 3. **No notifications received**
    - Verify device token is correct (64 hex characters)
    - Check iOS app is properly registered for push notifications
-   - Check `/api/ws-status` — if a WebSocket client is connected, pushes are intentionally skipped
+   - Check `/api/ws-status` — while a viewer is connected, the `permission_prompt` heads-up is intentionally skipped
    - Test with SHOOTER web interface first
 
 ### Debug Steps

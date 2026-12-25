@@ -90,9 +90,9 @@ function redactSecrets(value) {
 // ============================================
 
 /**
- * Check if any WebSocket clients are connected to the events channel.
- * When clients are connected, the WebSocket events broadcast handles
- * permission-requested notifications, so we can skip push notifications.
+ * Check whether a viewer is watching. Only the informational permission-dialog
+ * heads-up is skipped for a viewer: a real permission request is always pushed,
+ * because no client can show or answer it.
  */
 async function hasWebSocketClients() {
   try {
@@ -555,7 +555,17 @@ function getSessionIdentifier() {
 // can observe the agent and (in auto mode) drive it. This is the bridge that
 // lets the engine/driver see a REAL managed agent. A normal session (no
 // SHOOTER_TERMINAL_ID) forwards nothing, so its behaviour is unchanged.
-const MANAGED_FORWARD_EVENTS = new Set(['tool.before', 'tool.after', 'session.idle', 'error']);
+// user.prompt and session start/end are forwarded so the server can drop the terminal's
+// "waiting on you" state.
+const MANAGED_FORWARD_EVENTS = new Set([
+  'tool.before',
+  'tool.after',
+  'session.idle',
+  'error',
+  'session.end',
+  'session.start',
+  'user.prompt',
+]);
 
 async function forwardManagedEvent(event) {
   const terminalId = process.env.SHOOTER_TERMINAL_ID || '';
@@ -565,7 +575,11 @@ async function forwardManagedEvent(event) {
   // The server's broadcastHookEvent() reads data.eventType + terminalId and maps
   // this onto the wire event (agent-idle / tool-started / tool-completed /
   // tool-failed) that the engine + driver consume.
-  const data = { ...event.data, eventType: event.eventType, terminalId };
+  // A prompt's text must not reach the server's notification history.
+  const data =
+    event.eventType === 'user.prompt'
+      ? { eventType: event.eventType, sessionId: event.data.sessionId, terminalId }
+      : { ...event.data, eventType: event.eventType, terminalId };
   // On idle, attach the agent's LAST message so the engine knows the OUTCOME (e.g. "the test
   // failed because…"), not just which commands ran. Without the outcome the consensus lenses
   // have nothing to converge on and every next-step stays tentative.
@@ -800,7 +814,7 @@ const PLAN_MODE_OPTIONS = [
  *
  * Exported via test hook for unit testing without spinning up CC.
  */
-function planDecisionToHookResponse(decision) {
+function planDecisionToHookResponse(decision, toolInput) {
   const modeMap = {
     plan_auto: 'bypassPermissions',
     plan_accept: 'acceptEdits',
@@ -810,8 +824,7 @@ function planDecisionToHookResponse(decision) {
     return {
       hookSpecificOutput: {
         hookEventName: 'PermissionRequest',
-        permissionDecision: 'deny',
-        permissionDecisionReason: 'User chose to keep planning',
+        decision: { behavior: 'deny', message: 'User chose to keep planning' },
       },
     };
   }
@@ -822,6 +835,8 @@ function planDecisionToHookResponse(decision) {
       hookEventName: 'PermissionRequest',
       decision: {
         behavior: 'allow',
+        // ExitPlanMode needs its input echoed back for an allow to take effect.
+        ...(toolInput && Object.keys(toolInput).length > 0 && { updatedInput: toolInput }),
         updatedPermissions: [{ type: 'setMode', mode, destination: 'session' }],
       },
     },
@@ -829,14 +844,18 @@ function planDecisionToHookResponse(decision) {
 }
 
 /**
- * Map a binary allow|deny decision to the hookSpecificOutput shape.
+ * Map a binary allow|deny decision to the hookSpecificOutput shape. PermissionRequest reads
+ * only `decision`; `permissionDecision` belongs to PreToolUse and is ignored here.
  */
-function binaryDecisionToHookResponse(decision, wsActive) {
+function binaryDecisionToHookResponse(decision) {
+  if (decision !== 'allow' && decision !== 'deny') return null;
   return {
     hookSpecificOutput: {
       hookEventName: 'PermissionRequest',
-      permissionDecision: decision,
-      permissionDecisionReason: `User ${decision === 'allow' ? 'approved' : 'denied'} via ${wsActive ? 'WebSocket' : 'iPhone notification'}`,
+      decision:
+        decision === 'allow'
+          ? { behavior: 'allow' }
+          : { behavior: 'deny', message: 'User denied from the phone' },
     },
   };
 }
@@ -997,10 +1016,6 @@ async function handlePermission(event) {
     ? buildPlanModeNotification(event)
     : buildPermissionNotification(event, ctx);
 
-  // Check if WebSocket clients are connected — if so, the events channel
-  // will broadcast the permission-requested event and we skip the push notification
-  const wsActive = await hasWebSocketClients();
-
   // For Claude Code PermissionRequest: block and poll for iPhone response
   if (IS_CLAUDE_CODE && event.source === 'claude-code') {
     const requestId = Math.random().toString(36).substring(2, 15);
@@ -1008,23 +1023,13 @@ async function handlePermission(event) {
       `Starting bidirectional permission flow (requestId: ${requestId}, planMode: ${planMode})`
     );
 
-    const extras = { skipPush: wsActive, subtitle };
+    const extras = { subtitle };
     if (planMode) {
       extras.notificationCategory = 'CLAUDE_PLAN_APPROVAL';
       extras.options = PLAN_MODE_OPTIONS;
       extras.question =
         typeof d.toolInput?.plan === 'string' ? d.toolInput.plan : 'Approve plan and proceed?';
       extras.responseKind = 'hook';
-    }
-
-    if (wsActive) {
-      debugLog(`[Notifier] WebSocket clients connected, skipping push notification`);
-      if (IS_CLAUDE_CODE) {
-        console.error(`\n=== WEBSOCKET ACTIVE — SKIPPING PUSH [${requestId}] ===`);
-        console.error(`Title: ${title}`);
-        console.error(`Message: ${body}`);
-        console.error(`=== REGISTERING REQUEST & POLLING VIA WEBSOCKET CHANNEL ===\n`);
-      }
     }
 
     const result = await sendNotificationAndPoll(
@@ -1042,8 +1047,8 @@ async function handlePermission(event) {
       // richer hookSpecificOutput shape with updatedPermissions.setMode.
       // Binary allow/deny falls through the legacy path.
       const hookResponse = planMode
-        ? planDecisionToHookResponse(result.decision)
-        : binaryDecisionToHookResponse(result.decision, wsActive);
+        ? planDecisionToHookResponse(result.decision, d.toolInput)
+        : binaryDecisionToHookResponse(result.decision);
 
       if (hookResponse) {
         process.stdout.write(JSON.stringify(hookResponse));
@@ -1059,11 +1064,7 @@ async function handlePermission(event) {
   }
 
   // For OpenCode or non-blocking: fire-and-forget as before
-  if (wsActive) {
-    debugLog(`[Notifier] WebSocket clients connected, skipping push notification for permission`);
-  } else {
-    sendNotification(title, body, 'permission', event.source, subtitle);
-  }
+  sendNotification(title, body, 'permission', event.source, subtitle);
 }
 
 // Pure helpers above are also re-exported alongside OpenCodePlugin at
@@ -1706,6 +1707,12 @@ function buildQuestionNotification(event, ctx = {}) {
 // SECTION 9: Notification Service
 // ============================================
 
+/** Lets the server mark the Shooter terminal that is blocked, and link a push to it. */
+function managedTerminalTag() {
+  const terminalId = process.env.SHOOTER_TERMINAL_ID;
+  return terminalId ? { terminalId } : {};
+}
+
 /**
  * Send a notification and poll the server for a user response.
  * Used for PermissionRequest bidirectional flow.
@@ -1720,7 +1727,6 @@ function sendNotificationAndPoll(
   requestId,
   eventData,
   {
-    skipPush = false,
     subtitle = '',
     // Dynamic-options extras forwarded to /api/notify body so the server
     // can persist them on the pending_requests row + set the right APNs
@@ -1732,14 +1738,11 @@ function sendNotificationAndPoll(
     responseKind,
   } = {}
 ) {
-  // Common body shared between the skipPush (register-only) and the
-  // full push paths. Splitting reduces drift between the two.
   const buildNotifyBody = (timestamp, finalBody) => ({
     title,
     ...(subtitle ? { subtitle } : {}),
     message: finalBody,
     waitForResponse: true,
-    ...(skipPush ? { skipPush: true } : {}),
     ...(notificationCategory && { notificationCategory }),
     ...(question !== undefined && { question }),
     ...(options && { options }),
@@ -1756,6 +1759,7 @@ function sendNotificationAndPoll(
       toolName: eventData.tool || '',
       toolInput: eventData.toolInput || {},
       sessionId: eventData.sessionId || '',
+      ...managedTerminalTag(),
     },
   });
 
@@ -1765,62 +1769,6 @@ function sendNotificationAndPoll(
     // Title flows through unchanged; runtime/env metadata moves to a body suffix
     // line so it doesn't eat title space on the lock screen.
     const finalBody = withFooter(body, source);
-
-    // When skipPush is true (WebSocket clients connected), skip the actual
-    // POST to /api/notify but still register the pending request and poll.
-    if (skipPush) {
-      debugLog(
-        `Skipping push notification (WebSocket active), going straight to polling (requestId: ${requestId})`
-      );
-      // Register the pending request on the server so polling finds it.
-      // We still need to POST with waitForResponse so the server creates
-      // the pending-request entry, but we mark it as ws-only.
-      const registerPayload = JSON.stringify(buildNotifyBody(timestamp, finalBody));
-
-      const registerOptions = {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${AUTH_KEY}`,
-          'Content-Length': Buffer.byteLength(registerPayload),
-          'User-Agent': `Shooter-Notifier/3.0 ${source}`,
-        },
-      };
-
-      const protocol = API_URL.startsWith('https') ? https : http;
-      const req = protocol.request(API_URL, registerOptions, (res) => {
-        let responseData = '';
-        res.on('data', (chunk) => (responseData += chunk));
-        res.on('end', () => {
-          debugLog(`Pending request registered (skipPush): status=${res.statusCode}`);
-          if (res.statusCode !== 200) {
-            debugLog(
-              `Registration failed (skipPush): ${res.statusCode} - falling through to local dialog`
-            );
-            resolve(null);
-            return;
-          }
-          // Start polling only after successful registration — the WebSocket
-          // events channel will deliver the permission to connected clients.
-          startPolling(requestId, resolve);
-        });
-      });
-
-      req.on('error', (error) => {
-        debugLog(
-          `Register request error (skipPush): ${error.message} - falling through to local dialog`
-        );
-        resolve(null);
-      });
-
-      req.setTimeout(10000, () => {
-        req.destroy(new Error('Request timeout'));
-      });
-
-      req.write(registerPayload);
-      req.end();
-      return;
-    }
 
     debugLog(`Sending bidirectional notification: "${title}" (requestId: ${requestId})`);
 
@@ -2044,6 +1992,7 @@ function sendNotification(
       ...(extras.toolName && { toolName: extras.toolName }),
       ...(extras.toolInput && { toolInput: extras.toolInput }),
       ...(extras.sessionId && { sessionId: extras.sessionId }),
+      ...managedTerminalTag(),
     },
   });
 

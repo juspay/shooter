@@ -55,11 +55,7 @@ runTest('isPlanModePermission: matches tool === "ExitPlanMode"', () => {
 });
 
 runTest('isPlanModePermission: matches toolName === "ExitPlanMode"', () => {
-  assertEqual(
-    notifier.isPlanModePermission({ toolName: 'ExitPlanMode' }),
-    true,
-    'toolName field'
-  );
+  assertEqual(notifier.isPlanModePermission({ toolName: 'ExitPlanMode' }), true, 'toolName field');
 });
 
 runTest('isPlanModePermission: rejects other tools', () => {
@@ -72,15 +68,21 @@ runTest('isPlanModePermission: rejects other tools', () => {
 
 runTest('planDecisionToHookResponse(plan_auto) — allow + bypassPermissions', () => {
   const out = notifier.planDecisionToHookResponse('plan_auto');
-  assertEqual(out, {
-    hookSpecificOutput: {
-      hookEventName: 'PermissionRequest',
-      decision: {
-        behavior: 'allow',
-        updatedPermissions: [{ type: 'setMode', mode: 'bypassPermissions', destination: 'session' }],
+  assertEqual(
+    out,
+    {
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: {
+          behavior: 'allow',
+          updatedPermissions: [
+            { type: 'setMode', mode: 'bypassPermissions', destination: 'session' },
+          ],
+        },
       },
     },
-  }, 'plan_auto');
+    'plan_auto'
+  );
 });
 
 runTest('planDecisionToHookResponse(plan_accept) — allow + acceptEdits', () => {
@@ -97,13 +99,16 @@ runTest('planDecisionToHookResponse(plan_review) — allow + default', () => {
 
 runTest('planDecisionToHookResponse(plan_keep) — deny with reason', () => {
   const out = notifier.planDecisionToHookResponse('plan_keep');
-  assertEqual(out, {
-    hookSpecificOutput: {
-      hookEventName: 'PermissionRequest',
-      permissionDecision: 'deny',
-      permissionDecisionReason: 'User chose to keep planning',
+  assertEqual(
+    out,
+    {
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: { behavior: 'deny', message: 'User chose to keep planning' },
+      },
     },
-  }, 'plan_keep');
+    'plan_keep'
+  );
 });
 
 runTest('planDecisionToHookResponse(unknown decision) — null', () => {
@@ -114,34 +119,36 @@ runTest('planDecisionToHookResponse(unknown decision) — null', () => {
 
 // ── binaryDecisionToHookResponse ─────────────────────────────────────
 
-runTest('binaryDecisionToHookResponse(allow, wsActive=false)', () => {
-  const out = notifier.binaryDecisionToHookResponse('allow', false);
-  assertEqual(out.hookSpecificOutput.permissionDecision, 'allow', 'decision');
+runTest('planDecisionToHookResponse(allow) echoes the ExitPlanMode input', () => {
+  const out = notifier.planDecisionToHookResponse('plan_review', { plan: 'P' });
+  assertEqual(out.hookSpecificOutput.decision.updatedInput, { plan: 'P' }, 'updatedInput');
+});
+
+runTest('binaryDecisionToHookResponse(allow) uses decision.behavior', () => {
   assertEqual(
-    out.hookSpecificOutput.permissionDecisionReason.includes('approved'),
-    true,
-    'reason mentions approved'
-  );
-  assertEqual(
-    out.hookSpecificOutput.permissionDecisionReason.includes('iPhone notification'),
-    true,
-    'reason mentions iPhone'
+    notifier.binaryDecisionToHookResponse('allow'),
+    {
+      hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } },
+    },
+    'allow'
   );
 });
 
-runTest('binaryDecisionToHookResponse(deny, wsActive=true)', () => {
-  const out = notifier.binaryDecisionToHookResponse('deny', true);
-  assertEqual(out.hookSpecificOutput.permissionDecision, 'deny', 'decision');
+runTest('binaryDecisionToHookResponse(deny) carries a message', () => {
   assertEqual(
-    out.hookSpecificOutput.permissionDecisionReason.includes('denied'),
-    true,
-    'reason mentions denied'
+    notifier.binaryDecisionToHookResponse('deny'),
+    {
+      hookSpecificOutput: {
+        hookEventName: 'PermissionRequest',
+        decision: { behavior: 'deny', message: 'User denied from the phone' },
+      },
+    },
+    'deny'
   );
-  assertEqual(
-    out.hookSpecificOutput.permissionDecisionReason.includes('WebSocket'),
-    true,
-    'reason mentions WebSocket'
-  );
+});
+
+runTest('binaryDecisionToHookResponse(other) — null', () => {
+  assertNull(notifier.binaryDecisionToHookResponse('option_1'), 'option_1');
 });
 
 // ── PLAN_MODE_OPTIONS shape ──────────────────────────────────────────
