@@ -36,6 +36,9 @@ jobs:
       - name: Run linting
         run: pnpm run lint
 
+      - name: Run type check
+        run: pnpm run check
+
       - name: Build package
         run: pnpm run build
 
