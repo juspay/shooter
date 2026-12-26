@@ -1,42 +1,28 @@
 // POST /api/terminals/[id]/share/auth — exchange the share password for a
-// guest session token. Public endpoint; brute-force-limited per IP+terminal.
+// guest session token. Public endpoint; brute-force-limited per IP+terminal,
+// with a looser cap on failures per terminal across all addresses.
 
 import type { ShareAuthRequest } from '$lib/types';
 
+import {
+  createShareRateLimiter,
+  resolveRateLimitAddress,
+} from '$lib/modules/server/terminal/share-rate-limit';
 import { shareStore, verifyPassword } from '$lib/modules/server/terminal/share-store';
 import { json } from '@sveltejs/kit';
 
 import type { RequestHandler } from './$types';
 
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX = 10;
-
-/** Maps "ip:terminalId" -> attempt timestamps (epoch ms). */
-const attempts = new Map<string, number[]>();
-
-function checkRateLimit(key: string): boolean {
-  const now = Date.now();
-  const recent = (attempts.get(key) ?? []).filter((t) => t > now - RATE_LIMIT_WINDOW_MS);
-  attempts.set(key, recent);
-  if (recent.length >= RATE_LIMIT_MAX) {
-    return false;
-  }
-  recent.push(now);
-  return true;
-}
+const limiter = createShareRateLimiter();
 
 // Cleanup stale rate limit entries every 5 minutes
 setInterval(() => {
-  const cutoff = Date.now() - RATE_LIMIT_WINDOW_MS;
-  for (const [key, timestamps] of attempts) {
-    const recent = timestamps.filter((t) => t > cutoff);
-    if (recent.length === 0) {
-      attempts.delete(key);
-    } else {
-      attempts.set(key, recent);
-    }
-  }
+  limiter.sweep();
 }, 300_000).unref();
+
+function tooManyAttempts(): Response {
+  return json({ error: 'Too many attempts. Try again in a minute.' }, { status: 429 });
+}
 
 export const POST: RequestHandler = async (event) => {
   const { params, request } = event;
@@ -46,24 +32,22 @@ export const POST: RequestHandler = async (event) => {
     return json({ error: 'Not shared' }, { status: 404 });
   }
 
-  // Behind Cloudflare Tunnel the connecting IP arrives in headers.
-  let ip = 'unknown';
-  const cfIp = request.headers.get('cf-connecting-ip');
-  const fwd = request.headers.get('x-forwarded-for');
-  if (cfIp) {
-    ip = cfIp;
-  } else if (fwd) {
-    ip = fwd.split(',')[0].trim();
-  } else {
-    try {
-      ip = event.getClientAddress();
-    } catch {
-      // Keep 'unknown' — the rate limit still applies per terminal.
-    }
+  let clientAddress: string | undefined;
+  try {
+    clientAddress = event.getClientAddress();
+  } catch {
+    // Thrown when ADDRESS_HEADER is configured but the request lacks it.
   }
+  // getClientAddress() can be header-derived (ADDRESS_HEADER), so loopback trust
+  // is decided on the socket. `vite dev` has no platform, and no such override.
+  const ip = resolveRateLimitAddress({
+    clientAddress,
+    headers: request.headers,
+    socketPeer: event.platform ? event.platform.req.socket.remoteAddress : clientAddress,
+  });
 
-  if (!checkRateLimit(`${ip}:${params.id}`)) {
-    return json({ error: 'Too many attempts. Try again in a minute.' }, { status: 429 });
+  if (!limiter.allowAttempt(ip, params.id)) {
+    return tooManyAttempts();
   }
 
   let body: ShareAuthRequest;
@@ -72,7 +56,13 @@ export const POST: RequestHandler = async (event) => {
   } catch {
     return json({ error: 'Invalid JSON' }, { status: 400 });
   }
+  // No await between this check and recordFailure, so concurrent requests
+  // cannot all slip under the cap.
+  if (limiter.isTerminalLocked(params.id)) {
+    return tooManyAttempts();
+  }
   if (typeof body.password !== 'string' || !verifyPassword(body.password, share.passwordHash)) {
+    limiter.recordFailure(params.id);
     return json({ error: 'Invalid password' }, { status: 401 });
   }
 
