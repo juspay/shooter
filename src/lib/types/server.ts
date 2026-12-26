@@ -134,6 +134,15 @@ export interface PtyOutputBuffer {
 
 // ── codex-watcher types ─────────────────────────────────────────────
 
+/** What the share-auth limiter knows about who is calling. */
+export interface RateLimitAddressInput {
+  /** `event.getClientAddress()`; undefined when it throws. */
+  clientAddress: string | undefined;
+  headers: Headers;
+  /** Remote address of the TCP connection itself. */
+  socketPeer: string | undefined;
+}
+
 /** What to do with a persisted terminal on startup (see terminal-guards.ts). */
 export interface ReconnectDecision {
   action: 'orphan' | 'reconnect';
@@ -154,6 +163,16 @@ export interface SessionWatchedFile {
   filePath: string;
   offset: number;
   watcher: FSWatcher;
+}
+
+export interface ShareRateLimiter {
+  /** Count an attempt for this address; false once it has used up its window. */
+  allowAttempt: (address: string, terminalId: string) => boolean;
+  /** True while a terminal has too many recent failures, from any address. */
+  isTerminalLocked: (terminalId: string) => boolean;
+  recordFailure: (terminalId: string) => void;
+  /** Drop expired entries. */
+  sweep: () => void;
 }
 
 // ── generic-session-watcher types ───────────────────────────────────

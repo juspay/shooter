@@ -1,4 +1,6 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
+// Types event.platform.req, which adapter-node provides.
+/// <reference types="@sveltejs/adapter-node" />
 
 declare global {
   interface ShooterBridge {
