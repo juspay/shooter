@@ -26,6 +26,7 @@ import {
 import { validateAuth } from '$lib/modules/server/auth';
 import { isFCMConfigured, sendFCMNotificationMulti } from '$lib/modules/server/fcm/fcm-service.js';
 import { deviceTokenStore } from '$lib/modules/server/push/device-token-store';
+import { maskOptions, maskSecrets, maskStrings } from '$lib/modules/server/push/redact-secrets';
 import { noteHookData } from '$lib/modules/server/terminal/attention-store';
 import { toErrorMessage } from '$lib/modules/server/utils/error';
 import {
@@ -424,18 +425,23 @@ function buildNotificationRecord(
   data?: NotificationData,
   error?: null | string
 ): Parameters<typeof addNotification>[0] {
+  // History is read back over GET /api/notify, so it gets no toolInput and only masked strings.
+  const { toolInput: _omitToolInput, ...rest } = (data ?? {}) as NotificationData;
+  void _omitToolInput;
+  const safe = data ? (maskStrings(rest) as NotificationData) : undefined;
+
   return {
-    category: data?.category ?? null,
-    data: (data as Record<string, unknown>) ?? null,
+    category: safe?.category ?? null,
+    data: (safe as Record<string, unknown>) ?? null,
     error: error ?? null,
     id,
     message,
-    project: data?.project ?? null,
-    source: data?.source ?? null,
+    project: safe?.project ?? null,
+    source: safe?.source ?? null,
     status,
     timestamp: new Date().toISOString(),
     title,
-    tool: data?.tool ?? null,
+    tool: safe?.tool ?? null,
   };
 }
 
@@ -605,9 +611,9 @@ export const POST: RequestHandler = async ({ request }) => {
     const body = rawBody as Record<string, unknown>;
     const data = body.data as NotificationData | undefined;
     const requestDeviceToken = body.deviceToken as string | undefined;
-    const message = body.message as string;
-    const title = body.title as string;
-    const subtitle = typeof body.subtitle === 'string' ? body.subtitle : undefined;
+    const message = typeof body.message === 'string' ? maskSecrets(body.message) : '';
+    const title = typeof body.title === 'string' ? maskSecrets(body.title) : '';
+    const subtitle = typeof body.subtitle === 'string' ? maskSecrets(body.subtitle) : undefined;
 
     // Coerce skipPush and waitForResponse to booleans — string "false" would
     // be truthy so we require an actual boolean, defaulting to false otherwise.
@@ -632,10 +638,10 @@ export const POST: RequestHandler = async ({ request }) => {
       typeof body.notificationCategory === 'string' && body.notificationCategory.length > 0
         ? body.notificationCategory
         : undefined;
-    const question = typeof body.question === 'string' ? body.question : undefined;
+    const question = typeof body.question === 'string' ? maskSecrets(body.question) : undefined;
     const options =
       Array.isArray(body.options) && body.options.every((o) => o && typeof o === 'object')
-        ? (body.options as OptionChoice[])
+        ? maskOptions(body.options as OptionChoice[])
         : undefined;
     const responseKindRaw = body.responseKind;
     const responseKind: ResponseKind | undefined =
@@ -650,7 +656,7 @@ export const POST: RequestHandler = async ({ request }) => {
       // Best-effort broadcast — don't fail the notify request
     }
 
-    if (!title || typeof title !== 'string' || !message || typeof message !== 'string') {
+    if (!title || !message) {
       return json({ error: 'Title and message are required and must be strings' }, { status: 400 });
     }
 
@@ -733,7 +739,7 @@ export const POST: RequestHandler = async ({ request }) => {
       // permission flow when only waitForResponse is provided.
       category: notificationCategory ?? (waitForResponse ? 'CLAUDE_PERMISSION' : undefined),
       data: {
-        ...pushData,
+        ...(maskStrings(pushData) as NotificationData),
         requestId: canonicalRequestId,
         source: 'modern-apns-api',
         timestamp: new Date().toISOString(),
